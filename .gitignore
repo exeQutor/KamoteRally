@@ -1,0 +1,14 @@
+node_modules/
+pipeline/.venv/
+pipeline/raw/
+__pycache__/
+
+# made by `npm run build`
+dist/
+kamote-rally-web.zip
+
+# original downloaded models (98 MB): only needed to run pipeline/4_convert_models.py again, links are in README.md
+assets/incoming/
+
+# before/after pictures
+shots/
