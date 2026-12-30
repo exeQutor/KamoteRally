@@ -22,11 +22,12 @@ export class Traffic {
     if (!c.halt) for (const st of this.stops.stopsNear(c.s + c.dir * 45)) { const d = ahead(st); if (st.o !== c.dir || st === c.last || d < 32 || d > 60 || this.list.some(o => o.on && o.halt === st)) continue; c.last = st; if (this.stops.wanted(st, c.load)) { c.halt = st; st.hail = true } }
     if (!c.halt) return 99; const d = ahead(c.halt); if (d < .5) { const r = this.stops.arrive(c.halt, c); c.dwell = r.time; c.riders = r.riders; c.clock = 0; return 0 } return Math.sqrt(2 * 1.3 * d)
   }
-  update(dt, bike) {
+  update(whole, bike) {
     const g = this.g, ps = bike.along, pf = g.at(ps), plat = (bike.x - pf.x) * -pf.tz + (bike.z - pf.z) * pf.tx, pv = bike.v * (Math.sin(bike.th) * pf.tx + Math.cos(bike.th) * pf.tz)
     const lying = []; for (const D of [this.doll, ...this.dolls ?? []]) if (D?.on && D.size > .5 && D.kind !== 'bird') { const p = g.probe(D.x, D.z); if (p.ms < 0 || p.me > .5) continue; const s = p.ms * g.ds, a = g.at(s); lying.push([s, (D.x - a.x) * -a.tz + (D.z - a.z) * a.tx]) } // people on the road: stop for them
     let active = 0; const cap = ps < 6000 ? 1 : ps > g.length - 5000 ? .8 : .6
     for (const c of this.list) {
+      const dt = whole - Math.min(whole, this.held?.(c) ?? 0); if (c.on && !dt) { active++; continue } // hit stop: stands still for a moment
       if (!c.on) { if ((c.wait -= dt) < 0 && c.id < this.list.length * cap && !this.spawn(c, ps)) c.wait = .4; if (!c.on) continue }
       if (Math.abs(c.s - ps) > 560 || c.s < 8 || c.s > g.length - 8) { c.on = false; c.root.visible = false; c.wait = Math.random() * 2; continue }
       active++; if (c.knock) { // hit by the bike: slides with its brakes on, and stays where it stops

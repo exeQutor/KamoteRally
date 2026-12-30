@@ -27,6 +27,7 @@ To put it online, run `npm run build` and upload the `dist` folder to any static
 - `src/grade.js`: colour grading with a 32-step LUT per look (`LOOKS`). Keys 1, 2 and 3 pick warm sunset, cold night and faded 90s film; the same key again goes back to the original colours.
 - `src/rays.js`: soft sun rays through the trees, made from the depth picture at a quarter of its size. Skipped entirely when the sun is out of view, and weaker over nearby things (`rays`).
 - `src/marks.js`: skid marks, scrapes and impact marks. At most 100, oldest replaced first, each projected onto the surface that was hit; they stay 20 s and then fade for 3 s (`MARKS`).
+- `src/impact.js` also does the hit stop (`STOP`): the bike and what it hit stand still for 40 ms on a light hit and 90 ms on a heavy one, while everything else goes on.
 - `src/dust.js`: dust and sparks. One fixed pool of particles, reused oldest first and drawn in one go; the graphics chip does all the moving, turning, growing and fading. `DUST` sets the pool sizes and strength.
 - `src/rock.js`: bare rock on steep ground (above about 36 degrees), laid on from three sides (triplanar) with a noisy edge into the grass. `ROCK` sets the angle, the edge and the size.
 - `src/pbr.js`: the one kind of material everything solid uses (base colour, normal, roughness, metalness). Fine normal maps and faint sky reflections are for High only.

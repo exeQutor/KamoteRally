@@ -19,6 +19,8 @@ export function boxAway(c, x, z, out) { // the same for a vehicle
   out.nx = a * s - b * k; out.nz = a * k + b * s; return out.d = d
 }
 const PTS = [[-.8, .16], [.66, .18], [0, .32]], BODY = { size: 1, hip: .95, low: .17, pts: PTS, turn: 0, spin: 0, slope: 0, down: false, speed: 9, age: 0, rest: 0, up: 0, done: false }
+// Hit stop: how long the bike and whatever it hit stand still, in seconds. A heavy hit is one that throws the rider, or a hard knock after that; the rest of the world, the particles, the sound and the camera go on.
+export const STOP = { light: .04, heavy: .09, least: 1.2, hard: 4.5, again: .3 } // least and hard: speed of the knock in m/s that counts as light and heavy; again: seconds without contact before the next one counts, so scraping along a wall never stutters
 const O = {}, AT = {}, SPOTS = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
 // The three circles that stand for the bike; they move to the side it lies on after a fall
 export function spots(b) {
@@ -26,9 +28,10 @@ export function spots(b) {
   ;[[.84, .27, .42], [0, .42, .52], [-.86, .3, .45]].forEach(([a, r, R], i) => { const q = SPOTS[i]; q[0] = x + f[0] * a; q[1] = z + f[1] * a; q[2] = lerp(r, R, k) }); return SPOTS
 }
 export class Impacts {
-  constructor(ground, bike, traffic, world, tell = () => {}) { Object.assign(this, { g: ground, b: bike, traffic, world, tell, near: [], marks: [], doll: { on: false }, dolls: [], bang: 0, thud: 0 }); traffic.doll = this.doll; traffic.dolls = this.dolls }
+  constructor(ground, bike, traffic, world, tell = () => {}) { Object.assign(this, { g: ground, b: bike, traffic, world, tell, near: [], marks: [], doll: { on: false }, dolls: [], bang: 0, thud: 0, stop: 0, spent: 0, calm: 9, since: 9, held: new Set() }); traffic.held = c => this.held.has(c) ? this.spent : 0; traffic.doll = this.doll; traffic.dolls = this.dolls }
   // Things close enough to matter in the next moment; call once a frame
   gather() {
+    this.spent = 0; if (!this.stop) this.held.clear()
     const drop = D => { if (D.car && (!D.car.on || !D.car.knock)) { if (D.mesh) D.mesh.visible = false; if (D.car.seat) D.car.seat.visible = true; D.car.thrown = false; return true } if (D.p && Math.hypot(D.x - this.b.x, D.z - this.b.z) > 220) { D.p.fall = null; D.p.px = D.p.pz = 0; return true } }
     if (this.dolls.some(drop)) this.dolls = this.traffic.dolls = this.dolls.filter(D => !drop(D)); for (const D of this.dolls) if (D.speed > .02 || !D.down) D.near = this.world.solidsNear(D.x, D.z).filter(o => !o.open && Math.hypot(D.x - o.x, D.z - o.z) < o.r + 4)
     const b = this.b, seen = new Set(), pick = (x, z, m) => { for (const o of this.world.solidsNear(x, z)) if (!o.open && Math.hypot(x - o.x, z - o.z) < o.r + m) seen.add(o) }; pick(b.x, b.z, 3 + Math.abs(b.v) * .15); if (this.doll.on) pick(this.doll.x, this.doll.z, 5); this.near = [...seen]; this.doll.near = this.near; this.folk = (this.world.bodies ?? []).filter(e => !e.gone && Math.hypot(e.x - b.x, e.z - b.z) < 9); this.cars = this.traffic.list.filter(c => c.on && Math.hypot(c.x - b.x, c.z - b.z) < 30) }
@@ -37,8 +40,13 @@ export class Impacts {
     const p = g.probe(x, z), i = Math.round(p.ms); if (i < 0 || Math.abs(p.me - RAIL) > r + .02) return 1e9; const a = g.at(p.ms * g.ds), s = (x - a.x) * -a.tz + (z - a.z) * a.tx > 0 ? 1 : -1; if (!R[s > 0 ? 1 : 0][i]) return 1
     const q = p.me < RAIL ? -s : s; out.nx = -a.tz * q; out.nz = a.tx * q; return out.d = Math.abs(p.me - RAIL)
   }
+  // ---- hit stop
+  pause(heavy, target) { if (heavy ? this.since < STOP.again : this.calm < STOP.again) return; if (heavy) this.since = 0; this.stop = Math.max(this.stop, heavy ? STOP.heavy : STOP.light); this.held.add(target); this.spent = 1e9 } // the target sits out the rest of this step as well
+  wait(dt) { // takes the time that is left standing still out of dt, and returns what remains to move in
+    if (!this.stop) return dt; const u = Math.min(this.stop, dt); this.stop = this.stop - u < 1e-6 ? 0 : this.stop - u; this.spent += u; this.fly(u, true); return dt - u < 1e-6 ? 0 : dt - u }
+  release() { this.stop = 0; this.held.clear() }
   step(dt) {
-    const b = this.b; b.touch = Math.max(0, (b.touch ?? 0) - dt)
+    this.calm += dt; this.since += dt; const b = this.b; b.touch = Math.max(0, (b.touch ?? 0) - dt)
     for (let pass = 0; pass < 2; pass++) for (const q of spots(b)) {
       for (const c of this.cars) if (Math.abs(c.x - b.x) + Math.abs(c.z - b.z) < 14 && boxAway(c, q[0], q[1], O) < q[2]) this.hit(q, O, c, NAMES[c.type] ?? c.type)
       for (const o of this.near) { if (o.poly) away(o.poly, q[0], q[1], O); else { const dx = q[0] - o.x, dz = q[1] - o.z, l = Math.hypot(dx, dz) || 1e-6; O.nx = dx / l; O.nz = dz / l; O.d = l - o.r } if (O.d < q[2]) this.hit(q, O, null, o.name ?? (o.fence ? 'fence' : o.poly ? 'building' : 'post')) }
@@ -53,13 +61,15 @@ export class Impacts {
     const vx = b.crash ? b.vx : fx * b.v, vz = b.crash ? b.vz : fz * b.v, om = b.crash ? b.om : 0, free = c?.knock
     const cx = c ? b.x + px - c.x : 0, cz = c ? b.z + pz - c.z : 0, ovx = c ? free ? c.vx + c.om * cz : Math.sin(c.th) * c.v : 0, ovz = c ? free ? c.vz - c.om * cx : Math.cos(c.th) * c.v : 0
     const rx = vx + om * pz - ovx, rz = vz - om * px - ovz, vn = rx * nx + rz * nz; if (vn >= 0) return
+    const fell = b.crash
     const tx = -nz, tz = nx, vt = rx * tx + rz * tz, hard = -vn + Math.abs(vt) * .1, side = nx * -fz + nz * fx
     if (this.marks.length < 6) this.marks.push({ x: b.x + px, y: b.y, z: b.z + pz, nx, nz, vx, vz, hard: -vn, slide: Math.abs(vt), name, car: c }) // for the dust, sparks and marks
-    if (!b.crash && hard < (name === 'guardrail' ? 4.5 : 3.5)) { // a light touch: slide along it, or stop against it
+    if (!b.crash && hard < (name === 'guardrail' ? 4.5 : 3.5)) { if (-vn > STOP.least) this.pause(false, c); this.calm = 0 // a light touch: slide along it, or stop against it
       const k = c ? 1.05 : 1.1, wx = vx - vn * nx * k, wz = vz - vn * nz * k, nv = wx * fx + wz * fz; if (Math.abs(nv) > 1) { const a = Math.atan2(wx * Math.sign(nv), wz * Math.sign(nv)) - b.th; b.th += Math.atan2(Math.sin(a), Math.cos(a)) * .5 }
       b.v = nv; if (c) { c.hit = Math.max(c.hit, .8); if (free) this.push(c, cx, cz, vn * nx * 90, vn * nz * 90) } if (b.v < .5) this.tell(null); return }
     if (!b.crash) { // the crash itself; the top of the bike falls away from what it hit
       const v = Math.hypot(vx, vz), front = Math.abs(nx * fx + nz * fz); b.fall(Math.abs(side) > .12 ? Math.sign(side) : b.lean < 0 ? -1 : 1); b.flipV = q === SPOTS[0] ? clamp(-vn * front * .3, 0, 4.6) : 0; this.throw(vx, vz, v, -vn); this.tell(name) }
+    if (!fell || -vn > STOP.least) this.pause(!fell || -vn > STOP.hard, c); this.calm = 0
     // equal and opposite push at the point of contact, with some scraping friction
     if (c && !free && (-vn > .8)) { c.knock = true; c.vx = Math.sin(c.th) * c.v; c.vz = Math.cos(c.th) * c.v; c.om = 0 }
     const m = c ? MASS[c.type] : Infinity, J = c ? m * (c.T.len ** 2 + c.T.wid ** 2) / 12 : Infinity, soft = (x, z) => { const u = pz * x - px * z, w = cz * x - cx * z; return 1 / M + u * u / I + 1 / m + w * w / J }
@@ -86,15 +96,15 @@ export class Impacts {
     const b = this.b, dx = e.x - q[0], dz = e.z - q[1], l = Math.hypot(dx, dz) || 1e-6, R = q[2] + e.r; if (l >= R || e.gone || Math.abs(e.y - b.y) > 1.2) return
     const nx = dx / l, nz = dz / l, fx = Math.sin(b.th), fz = Math.cos(b.th), vx = b.crash ? b.vx : fx * b.v, vz = b.crash ? b.vz : fz * b.v, vn = vx * nx + vz * nz, v = Math.hypot(vx, vz)
     if (vn < 2.2 || e.child) { this.nudge(e, nx * (R - l), nz * (R - l)); return } // a slow bike only pushes them aside
-    const m = e.m, j = vn * 1.1 / (1 / M + 1 / m), k = j / m * .85, ux = nx * .45 + vx / v * .55, uz = nz * .45 + vz / v * .55, u = Math.hypot(ux, uz) || 1, side = Math.sign(nx * fz - nz * fx) || 1
-    this.knock(e, ux / u * k, uz / u * k, clamp(vn * .17, .5, 3) * (e.kind === 'bird' ? 1.3 : 1)); if (!b.crash && (vn + v) / 2 > e.fells) { b.fall(side); this.throw(vx, vz, v, vn * .6) } this.tell(e.name)
+    const falls = !b.crash && (vn + v) / 2 > e.fells; this.pause(falls, e.p); this.calm = 0; const m = e.m, j = vn * 1.1 / (1 / M + 1 / m), k = j / m * .85, ux = nx * .45 + vx / v * .55, uz = nz * .45 + vz / v * .55, u = Math.hypot(ux, uz) || 1, side = Math.sign(nx * fz - nz * fx) || 1
+    this.knock(e, ux / u * k, uz / u * k, clamp(vn * .17, .5, 3) * (e.kind === 'bird' ? 1.3 : 1)); if (falls) { b.fall(side); this.throw(vx, vz, v, vn * .6) } this.tell(e.name)
     if (b.crash) { b.vx -= nx * j / M; b.vz -= nz * j / M; b.om = clamp(b.om + side * j / M * .5, -7, 7) } else { b.v -= j / M * Math.max(0, nx * fx + nz * fz); b.leanV += side * Math.min(j / M, 2) * .5 }
   }
   nudge(e, x, z) { e.x += x; e.z += z; if (e.kind === 'bird') { e.p.x += x; e.p.z += z; e.p.y = null } else { e.p.px += x; e.p.pz += z } }
   floor(x, z) { const q = this.g.surface(x, z); return q.p.e > 1 && this.world.surface?.(x, z, AT) ? AT.y : q.y } // off the road: the ground as it is drawn
-  fly(dt) {
-    const D = this.doll, b = this.b; if (!b.crash) D.on = false; else if (!D.on) { if (b.crash < .1) this.throw(b.vx, b.vz, Math.hypot(b.vx, b.vz), 0) } else this.tumble(D, dt)
-    for (const D of this.dolls) { if (!D.up) this.tumble(D, dt); if (D.p && D.down && D.speed < .1) { D.rest += dt; if (D.rest > D.wait && (D.up || Math.hypot(b.x - D.x, b.z - D.z) > 1.3)) { D.up = Math.min(1, D.up + dt / (D.kind === 'person' ? 1.7 : .6)); const k = smooth(D.up); D.turn = D.goal * (1 - k); D.y = this.floor(D.x, D.z) + lerp(D.low, D.hip, k); if (D.up === 1) D.done = true } } }
+  fly(dt, still = false) { // still: only those who have nothing to do with the hit
+    const D = this.doll, b = this.b; if (still) for (const D of this.dolls) { if (this.held.has(D.car ?? D.p)) D.lag = (D.lag ?? 0) + dt } else if (!b.crash) D.on = false; else if (!D.on) { if (b.crash < .1) this.throw(b.vx, b.vz, Math.hypot(b.vx, b.vz), 0) } else this.tumble(D, dt)
+    for (const D of this.dolls) { if (still && this.held.has(D.car ?? D.p)) continue; if (!D.up) this.tumble(D, dt); if (D.p && D.down && D.speed < .1) { D.rest += dt; if (D.rest > D.wait && (D.up || Math.hypot(b.x - D.x, b.z - D.z) > 1.3)) { D.up = Math.min(1, D.up + dt / (D.kind === 'person' ? 1.7 : .6)); const k = smooth(D.up); D.turn = D.goal * (1 - k); D.y = this.floor(D.x, D.z) + lerp(D.low, D.hip, k); if (D.up === 1) D.done = true } } }
     if (this.dolls.some(D => D.done)) this.dolls = this.traffic.dolls = this.dolls.filter(D => !D.done)
   }
   tumble(D, dt) { // one loose body: falls, turns over, slides, and is stopped by whatever it meets
